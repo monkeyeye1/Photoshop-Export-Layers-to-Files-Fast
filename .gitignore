@@ -1,0 +1,6 @@
+# macOS folder metadata
+.DS_Store
+
+# Local working notes, not part of the script
+CLAUDE.md
+HOW-TO-USE.md

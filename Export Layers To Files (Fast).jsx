@@ -2,12 +2,22 @@
 //  Export Layers To Files
 
 // VERSION:
-// v2.7.1
+// v2.8.0
+
+// CHANGES IN THIS VERSION (based on upstream v2.7.1):
+//  - Added WebP export: new WebP tab with lossy/lossless, quality and
+//    metadata options. Requires Photoshop 2022 (23.2) or newer; the tab is
+//    disabled on older versions.
+//  - WebP exports are converted to 8-bit RGB on the script's working copy of
+//    the document, so 16-bit and CMYK documents export without extra steps.
+//  - Settings saved by an earlier version are no longer discarded when the
+//    new WebP preferences are missing from them.
+//  - Fixed: pressing Run with the TIFF tab selected failed before exporting.
 
 // REQUIRES:
-//  Adobe Photoshop CS2 or higher
+//  Adobe Photoshop CS2 or higher (WebP export requires Photoshop 2022 / 23.2)
 
-// Most current version always available at: https://github.com/antipalindrome/Photoshop-Export-Layers-to-Files-Fast
+// Most current version of the original always available at: https://github.com/antipalindrome/Photoshop-Export-Layers-to-Files-Fast
 
 // enable double-clicking from Finder/Explorer (CS2 and higher)
 #target photoshop
@@ -308,6 +318,22 @@ var Formats = {
             options.layers = false;
             return options;
         }
+    },
+    "WebP": {
+        index: 8,
+        fileType: "WebP",
+        fileExtension: ".webp",
+        formatArgs: function() {
+            // Photoshop scripting has no WebP save options class, so this is a
+            // plain settings object which saveWebPAM() reads.
+            return {
+                lossless: prefs.webpLossless,
+                quality: parseInt(prefs.webpQuality, 10),
+                includeXMP: prefs.webpIncludeXMP,
+                includeEXIF: prefs.webpIncludeEXIF,
+                includePsExtras: prefs.webpIncludePsExtras
+            };
+        }
     }
 }   
 
@@ -408,6 +434,11 @@ var DEFAULT_SETTINGS = {
     trimValue: app.stringIDToTypeID("trimValue"),
     useDelimiter: app.stringIDToTypeID("useDelimiter"),
     visibleOnly: app.stringIDToTypeID('visibleOnly'),
+    webpQuality: app.stringIDToTypeID('webpQuality'),
+    webpLossless: app.stringIDToTypeID('webpLossless'),
+    webpIncludeXMP: app.stringIDToTypeID('webpIncludeXMP'),
+    webpIncludeEXIF: app.stringIDToTypeID('webpIncludeEXIF'),
+    webpIncludePsExtras: app.stringIDToTypeID('webpIncludePsExtras'),
 };
 
 //
@@ -471,6 +502,12 @@ function main() {
         }
         prefs.documentName = app.activeDocument.name.split('.')[0];
         env.documentCopy = app.activeDocument.duplicate();
+
+        // WebP only comes out of 8-bit RGB documents. We are working on a
+        // throwaway duplicate here, so the user's document is never touched.
+        if (prefs.fileType == "WebP") {
+            prepareDocumentForWebP(app.activeDocument);
+        }
 
         // collect layers
         profiler.resetLastTime();
@@ -835,7 +872,11 @@ function createUniqueFolders(exportLayerTarget) {
 }
 
 function saveImage(fileName) {
-    if (prefs.formatArgs instanceof ExportOptionsSaveForWeb) {
+    if (prefs.fileType == "WebP") {
+        // WebP has no save options class -- it can only be saved through
+        // ActionManager.
+        saveWebPAM(fileName, prefs.formatArgs);
+    } else if (prefs.formatArgs instanceof ExportOptionsSaveForWeb) {
         // Document.exportDocument() is unreliable -- it ignores some of the export options.
         // Avoid it if possible.
         switch (prefs.fileType) {
@@ -997,6 +1038,15 @@ function getUniqueFileName(fileName, layer, index) {
     return false;
 }
 
+function prepareDocumentForWebP(doc) {
+    if (doc.mode != DocumentMode.RGB) {
+        doc.changeMode(ChangeMode.RGB);
+    }
+    if (doc.bitsPerChannel != BitsPerChannelType.EIGHT) {
+        doc.bitsPerChannel = BitsPerChannelType.EIGHT;
+    }
+}
+
 function mergeTopGroups(doc) {
     var layerSets = doc.layerSets;
     var layerSetList = [];
@@ -1095,6 +1145,9 @@ function finalizeSettingsPrerun() {
     // Some image format prefs are not retained through inputs
     // so we need to load them separately
     var format = Formats[prefs.fileType];
+    if (format.fileType == "WebP" && !env.supportsWebP) {
+        throw new Error("WebP export needs Photoshop 2022 (23.2) or newer");
+    }
     prefs.fileType = format.fileType;
     prefs.fileExtension = format.fileExtension;
     prefs.formatArgs = format.formatArgs();
@@ -1262,10 +1315,18 @@ function showDialog() {
     // ==============
     fields.btnRun.onClick = function() {
         saveSettings(dialog);
-        finalizeSettingsPrerun();
-    
+
+        // Look the format up before finalizeSettingsPrerun(), which rewrites
+        // prefs.fileType from the tab label to the internal name.
         var format = Formats[prefs.fileType];
         fields.tabpnlExportOptions.selection = format.index;
+
+        if (format.fileType == "WebP" && !env.supportsWebP) {
+            alert("WebP export needs Photoshop 2022 (23.2) or newer. Please choose another format.", "WebP not available", true);
+            return;
+        }
+
+        finalizeSettingsPrerun();
 
         dialog.close(1);
     };
@@ -1529,6 +1590,28 @@ function showDialog() {
     fields.cbBmpWithAlpha.value = prefs.bmpAlphaChannel;
     fields.cbBmpFlipRowOrder.value = prefs.bmpFlipRowOrder;
 
+    // WEBP
+    // ====
+    fields.tabWebp.enabled = env.supportsWebP;
+    fields.lblWebpUnsupported.visible = !env.supportsWebP;
+
+    fields.ddWebpCompression.selection = prefs.webpLossless ? 1 : 0;
+    fields.ddWebpCompression.onChange = function() {
+        fields.grpWebpQuality.enabled = this.selection.index === 0;
+    };
+    fields.grpWebpQuality.enabled = !prefs.webpLossless;
+
+    fields.sldrWebpQuality.value = prefs.webpQuality;
+    fields.lblWebpQualityValue.text = prefs.webpQuality;
+    fields.sldrWebpQuality.onChanging = function() {
+        this.value = Math.floor(this.value);
+        fields.lblWebpQualityValue.text = this.value;
+    }
+
+    fields.cbWebpXMP.value = prefs.webpIncludeXMP;
+    fields.cbWebpEXIF.value = prefs.webpIncludeEXIF;
+    fields.cbWebpPsExtras.value = prefs.webpIncludePsExtras;
+
     // ================
     // METADATA MESSAGE
     // ================
@@ -1628,6 +1711,12 @@ function saveSettings(dialog) {
     desc.putBoolean(DEFAULT_SETTINGS.useDelimiter, fields.cbDelimiter.value);
     desc.putBoolean(DEFAULT_SETTINGS.visibleOnly, fields.cbVisibleOnly.value);
 
+    desc.putInteger(DEFAULT_SETTINGS.webpQuality, fields.sldrWebpQuality.value);
+    desc.putBoolean(DEFAULT_SETTINGS.webpLossless, fields.ddWebpCompression.selection.index === 1);
+    desc.putBoolean(DEFAULT_SETTINGS.webpIncludeXMP, fields.cbWebpXMP.value);
+    desc.putBoolean(DEFAULT_SETTINGS.webpIncludeEXIF, fields.cbWebpEXIF.value);
+    desc.putBoolean(DEFAULT_SETTINGS.webpIncludePsExtras, fields.cbWebpPsExtras.value);
+
     // Save settings.
     // "true" means setting persists across Photoshop launches.
     app.putCustomOptions(USER_SETTINGS_ID, desc, true);
@@ -1712,6 +1801,11 @@ function getDefaultSettings() {
             trimValue: TrimPrefType.INDIVIDUAL,
             useDelimiter: false,
             visibleOnly: false,
+            webpQuality: 75,
+            webpLossless: false,
+            webpIncludeXMP: false,
+            webpIncludeEXIF: false,
+            webpIncludePsExtras: false,
         };
 
     return result;
@@ -1800,6 +1894,20 @@ function getSettings(formatOpts) {
     } catch (e) {
     }
 
+    // Read WebP settings separately: settings saved by an older version of the
+    // script don't contain them, and a missing key here would otherwise throw
+    // away every other saved setting above.
+    try {
+        if (desc && desc.hasKey(DEFAULT_SETTINGS.webpQuality)) {
+            savedSettings.webpQuality = desc.getInteger(DEFAULT_SETTINGS.webpQuality);
+            savedSettings.webpLossless = desc.getBoolean(DEFAULT_SETTINGS.webpLossless);
+            savedSettings.webpIncludeXMP = desc.getBoolean(DEFAULT_SETTINGS.webpIncludeXMP);
+            savedSettings.webpIncludeEXIF = desc.getBoolean(DEFAULT_SETTINGS.webpIncludeEXIF);
+            savedSettings.webpIncludePsExtras = desc.getBoolean(DEFAULT_SETTINGS.webpIncludePsExtras);
+        }
+    } catch (e) {
+    }
+
     var defaultSettings = getDefaultSettings();
     var settings = {};
     for (var prop in defaultSettings) { settings[prop] = defaultSettings[prop]; }
@@ -1843,6 +1951,10 @@ function bootstrap() {
         }
 
         env.cs3OrHigher = (env.version >= 10);
+
+        // Native WebP saving arrived in Photoshop 2022 (23.2).
+        env.versionFull = parseFloat(app.version);
+        env.supportsWebP = (env.versionFull >= 23.2);
 
         // get script's file name
         if (env.cs3OrHigher) {
@@ -2160,6 +2272,26 @@ function countLayersAM(progressBarWindow) {
     }
 
     return { layerCount: preciseLayerCount, visibleLayerCount: visLayerCount, selectedLayerCount: selLayerCount };
+}
+
+function saveWebPAM(fileName, options) {
+    function s2t(s) {
+        return app.stringIDToTypeID(s);
+    }
+
+    var desc = new ActionDescriptor();
+    var formatDesc = new ActionDescriptor();
+    formatDesc.putEnumerated(s2t("compression"), s2t("WebPCompression"),
+        s2t(options.lossless ? "compressionLossless" : "compressionLossy"));
+    formatDesc.putInteger(s2t("quality"), options.quality);
+    formatDesc.putBoolean(s2t("includeXMPData"), options.includeXMP);
+    formatDesc.putBoolean(s2t("includeEXIFData"), options.includeEXIF);
+    formatDesc.putBoolean(s2t("includePsExtras"), options.includePsExtras);
+    desc.putObject(s2t("as"), s2t("WebPFormat"), formatDesc);
+    desc.putPath(s2t("in"), new File(fileName));
+    desc.putBoolean(s2t("copy"), true);
+    desc.putBoolean(s2t("lowerCase"), prefs.letterCase == LetterCase.LOWERCASE);
+    app.executeAction(s2t("save"), desc, DialogModes.NO);
 }
 
 function exportPng24AM(fileName, options) {
@@ -2564,6 +2696,17 @@ function getDialogFields(dialog) {
         cbBmpRleCompression: dialog.findElement("cbBmpRleCompression"),
         cbBmpFlipRowOrder: dialog.findElement("cbBmpFlipRowOrder"),
 
+        // WEBP
+        tabWebp: dialog.findElement("tabWebp"),
+        ddWebpCompression: dialog.findElement("ddWebpCompression"),
+        grpWebpQuality: dialog.findElement("grpWebpQuality"),
+        sldrWebpQuality: dialog.findElement("sldrWebpQuality"),
+        lblWebpQualityValue: dialog.findElement("lblWebpQualityValue"),
+        cbWebpXMP: dialog.findElement("cbWebpXMP"),
+        cbWebpEXIF: dialog.findElement("cbWebpEXIF"),
+        cbWebpPsExtras: dialog.findElement("cbWebpPsExtras"),
+        lblWebpUnsupported: dialog.findElement("lblWebpUnsupported"),
+
         lblMetadata: dialog.findElement("lblMetadata"),
     }
 }
@@ -2572,7 +2715,7 @@ function makeMainDialog() {
     // DIALOG
     // ======
     var dialog = new Window("dialog", undefined, undefined, {closeButton: false, resizeable: true}); 
-    dialog.text = "Export Layers To Files v2.7.1"; 
+    dialog.text = "Export Layers To Files v2.8.0"; 
     dialog.orientation = "column"; 
     dialog.alignChildren = ["center","center"]; 
     dialog.spacing = 5; 
@@ -3438,6 +3581,67 @@ function makeMainDialog() {
     PSD.alignChildren = ["left","top"]; 
     PSD.spacing = 10; 
     PSD.margins = 10; 
+
+    // TABWEBP
+    // =======
+    var tabWebp = tabpnlExportOptions.add("tab", undefined, undefined, {name: "tabWebp"});
+    tabWebp.text = "WebP";
+    tabWebp.orientation = "column";
+    tabWebp.alignChildren = ["left","top"];
+    tabWebp.spacing = 5;
+    tabWebp.margins = 10;
+
+    // GRPWEBPCOMPRESSION
+    // ==================
+    var grpWebpCompression = tabWebp.add("group", undefined, {name: "grpWebpCompression"});
+    grpWebpCompression.orientation = "row";
+    grpWebpCompression.alignChildren = ["left","center"];
+    grpWebpCompression.spacing = 10;
+    grpWebpCompression.margins = 0;
+
+    var lblWebpCompression = grpWebpCompression.add("statictext", undefined, undefined, {name: "lblWebpCompression"});
+    lblWebpCompression.text = "Compression";
+
+    var ddWebpCompression_array = ["Lossy","Lossless"];
+    var ddWebpCompression = grpWebpCompression.add("dropdownlist", undefined, undefined, {name: "ddWebpCompression", items: ddWebpCompression_array});
+    ddWebpCompression.selection = 0;
+
+    // GRPWEBPQUALITY
+    // ==============
+    var grpWebpQuality = grpWebpCompression.add("group", undefined, {name: "grpWebpQuality"});
+    grpWebpQuality.orientation = "row";
+    grpWebpQuality.alignChildren = ["left","center"];
+    grpWebpQuality.spacing = 10;
+    grpWebpQuality.margins = 0;
+
+    var lblWebpQuality = grpWebpQuality.add("statictext", undefined, undefined, {name: "lblWebpQuality"});
+    lblWebpQuality.text = "Quality";
+
+    var sldrWebpQuality = grpWebpQuality.add("slider", undefined, undefined, undefined, undefined, {name: "sldrWebpQuality"});
+    sldrWebpQuality.minvalue = 0;
+    sldrWebpQuality.maxvalue = 100;
+    sldrWebpQuality.value = 75;
+    sldrWebpQuality.preferredSize.width = 150;
+
+    var lblWebpQualityValue = grpWebpQuality.add("statictext", undefined, undefined, {name: "lblWebpQualityValue"});
+    lblWebpQualityValue.text = "75";
+
+    // TABWEBP
+    // =======
+    var cbWebpXMP = tabWebp.add("checkbox", undefined, undefined, {name: "cbWebpXMP"});
+    cbWebpXMP.text = "Include XMP metadata";
+
+    var cbWebpEXIF = tabWebp.add("checkbox", undefined, undefined, {name: "cbWebpEXIF"});
+    cbWebpEXIF.text = "Include EXIF metadata";
+
+    var cbWebpPsExtras = tabWebp.add("checkbox", undefined, undefined, {name: "cbWebpPsExtras"});
+    cbWebpPsExtras.text = "Include Photoshop extras";
+
+    var lblWebpNote = tabWebp.add("statictext", undefined, undefined, {name: "lblWebpNote"});
+    lblWebpNote.text = "Exports 8-bit RGB - 16-bit and CMYK documents are converted automatically.";
+
+    var lblWebpUnsupported = tabWebp.add("statictext", undefined, undefined, {name: "lblWebpUnsupported"});
+    lblWebpUnsupported.text = "WebP export needs Photoshop 2022 (23.2) or newer.";
 
     // TABPNLEXPORTOPTIONS
     // ===================

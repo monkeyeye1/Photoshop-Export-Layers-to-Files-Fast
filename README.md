@@ -1,5 +1,11 @@
 # Photoshop-Export-Layers-to-Files-Fast
 
+> **This is a fork.** It is the original script (v2.7.1) with **WebP export**
+> added — see [WebP Export](#webp-export-this-fork). This fork is versioned
+> **v2.8.0**; everything else works exactly as it does upstream. The original
+> project lives at
+> [antipalindrome/Photoshop-Export-Layers-to-Files-Fast](https://github.com/antipalindrome/Photoshop-Export-Layers-to-Files-Fast).
+
 This script allows you to export layers in your Photoshop document as individual files at a speed much faster than the built-in script from Adobe.
 
 This script does not try to achieve feature parity with the built-in script, but rather provide a more streamlined / performant experience. That being said, feel free to [make feature requests](https://github.com/antipalindrome/Photoshop-Export-Layers-to-Files-Fast/issues/new), and feel free to contribute to it and make it even more powerful!
@@ -9,6 +15,7 @@ This script does not try to achieve feature parity with the built-in script, but
 - [How to Use](#how-to-use)
 - [Example Screenshot](#example-screenshot)
 - [Features](#features)
+- [WebP Export (this fork)](#webp-export-this-fork)
 - [Extra Field Documentation](#extra-field-documentation)
 - [Batch Processing / Actions](#batch-processing--actions)
 - [Requirements](#requirements)
@@ -43,6 +50,7 @@ Some of the features of the script include...
   - Targa
   - BMP
   - PSD
+  - WebP (lossy and lossless) — [this fork only](#webp-export-this-fork)
 - Handles nesting in grouped layers
 - Export either all layers or visible only
 - Files are named either using layer names, layer + group names, or automatic layer indices
@@ -51,6 +59,46 @@ Some of the features of the script include...
 - Last used dialog settings are remembered
 - A selected group can be exported as usual (layer by layer) while everything else is left in tact. (This way variable content can be exported for complex fixed background and foreground.)
 - Can export groups as folder hierarchy; conflicting folders are renamed
+
+## WebP Export (this fork)
+
+WebP is the last tab in the row of format tabs, after PSD.
+
+| Setting | What it does |
+| --- | --- |
+| **Compression: Lossy** | Standard WebP. Smallest files. Use the Quality slider. |
+| **Compression: Lossless** | Pixel-perfect, larger files. Good for flat graphics, logos and screenshots. The Quality slider is disabled, as it does not apply. |
+| **Quality** | 0–100, defaults to 75 (the same default Photoshop's own WebP save uses). |
+| **Include XMP / EXIF metadata** | Off by default, which keeps files as small as possible. |
+| **Include Photoshop extras** | Off by default. Photoshop-specific layer data — rarely wanted for web files. |
+
+Transparency is preserved, lossy or lossless.
+
+Notes:
+
+- **WebP export requires Photoshop 2022 (23.2) or newer.** On older versions the
+  tab is disabled. The rest of the script is unaffected and still runs back to CS2.
+- **16-bit and CMYK documents are handled automatically.** WebP files can only be
+  8-bit RGB, so the script converts on the way out. It does this on the duplicate
+  document the script already creates and discards, so the user's document is never
+  modified — but expect the usual colour shift when CMYK becomes RGB.
+- Every other feature — naming, prefix/suffix, trim, scale, padding, groups as
+  folders — works with WebP exactly as with any other format.
+
+### Implementation notes
+
+Photoshop's scripting layer has no WebP save options class, so WebP is written
+through ActionManager (`saveWebPAM()`), the same approach the script already
+used for PNG-24 and PNG-8.
+
+Two other changes came with it:
+
+- New WebP settings are read separately from the rest of the saved settings, so
+  settings saved by an earlier version are not discarded when the WebP keys are
+  missing from them.
+- Fixed a pre-existing bug where pressing **Run** with the **TIFF** tab selected
+  failed before exporting, caused by a mismatch between the tab's label (`TIFF`)
+  and the format's internal name (`TIF`).
 
 ## Extra Field Documentation
 
@@ -142,6 +190,9 @@ In order to make changes to the settings again, you'll need to change `BATCH_OPE
 
 
 ## Requirements
+
+**WebP export requires Photoshop 2022 (23.2) or newer** — see
+[WebP Export](#webp-export-this-fork). Every other format is unaffected.
 
 We do our best to have the script be backwards compatible (back to Adobe Photoshop CS2) but are limited in what we can test for, both by Photoshop versions as well as OS. If you are encountering any issues with the current version, try downloading [previous versions](https://github.com/antipalindrome/Photoshop-Export-Layers-to-Files-Fast/releases) of the script instead.
 
